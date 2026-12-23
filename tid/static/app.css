@@ -134,9 +134,14 @@ summary::-webkit-details-marker { display: none; }
 .where { margin: 4px 0 10px; }
 .reasons { list-style: none; display: grid; gap: 6px; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.process + .process { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 12px; }
+.process p, .instance { overflow-wrap: anywhere; }
+.process .mono { font-size: 12.5px; }
+.instance { margin-top: 8px; }
+.instance code { display: block; background: var(--strip-old); padding: 7px 9px; margin-top: 4px; font-size: 12.5px; max-height: 9em; overflow: auto; }
+.hash { margin: 10px 0; }
 .flow { display: grid; gap: 1px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .flow:last-child { margin-bottom: 0; }
-.flow .mono { font-size: 12.5px; }
 .command { display: flex; gap: 8px; align-items: start; margin-top: 6px; }
 .command code { flex: 1; min-width: 0; background: var(--strip-old); padding: 7px 9px; font-size: 12.5px; overflow-wrap: anywhere; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; }

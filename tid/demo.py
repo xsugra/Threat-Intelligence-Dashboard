@@ -3,6 +3,7 @@
 Addresses come from the ranges reserved for documentation, and the organisations do not exist.
 """
 
+import hashlib
 import tempfile
 import time
 from pathlib import Path
@@ -35,16 +36,24 @@ ENTRIES = {"feodo": 12, "c2intel": 197, "drop4": 1488, "drop6": 81, "tor": 1290,
 
 
 def _flows() -> list[Flow]:
-    def out(ip, port, process, exe, pid, local, proto="tcp", status="ESTABLISHED"):
-        return Flow(ip, port, proto, "out", process, exe, "analyst", pid, local, status)
+    started = time.time() - 5400
+
+    def out(ip, port, process, exe, pid, local, proto="tcp", status="ESTABLISHED", command=None,
+            parents=("systemd",), findings=()):
+        return Flow(ip, port, proto, "out", process, exe, "analyst", pid, local, status,
+                    command or exe, parents, started, findings)
 
     firefox = "/usr/lib/firefox/firefox"
     return [
-        out("203.0.113.66", 8443, "update-helper", "/tmp/.cache/update-helper", 4417, 51022),
+        out("203.0.113.66", 8443, "update-helper", "/tmp/.cache/update-helper", 4417, 51022,
+            command="/tmp/.cache/update-helper --id 7 --token [hidden]",
+            parents=("sh", "cron", "systemd"),
+            findings=("update-helper runs from a temporary folder",)),
         out("198.51.100.23", 4444, "python3", "/usr/bin/python3.12", 3980, 49810,
-            status="SYN_SENT"),
+            status="SYN_SENT", command="python3 /home/analyst/lab/listener_test.py",
+            parents=("bash", "gnome-terminal-", "systemd")),
         Flow("203.0.113.9", 60112, "tcp", "in", "sshd", "/usr/sbin/sshd", "root", 812, 22,
-             "ESTABLISHED"),
+             "ESTABLISHED", "sshd: root [priv]", ("sshd", "systemd"), started),
         out("198.51.100.80", 443, "firefox", firefox, 2210, 50114),
         out("192.0.2.10", 443, "firefox", firefox, 2210, 50120),
         out("192.0.2.10", 443, "firefox", firefox, 2210, 50121),
@@ -78,10 +87,20 @@ class DemoService(Service):
         self.store.record([Flow("192.0.2.144", 9001, "tcp", "out", "firefox",
                                 "/usr/lib/firefox/firefox", "analyst")], now - 5 * 3600)
         self.store.record([f for f in flows if f.process == "sshd"], now - 7200)
+        for path in {flow.exe for flow in flows}:
+            packaged = not path.startswith("/tmp/")
+            self.store.set_executable(path, {
+                "sha256": hashlib.sha256(f"demo {path}".encode()).hexdigest(),
+                "origin": {"state": "packaged" if packaged else "unpackaged",
+                           "by": path.rsplit("/", 1)[-1] if packaged else ""},
+                "fingerprint": "demo", "checked": now})
         self.scan()
         self.decide("203.0.113.9", INVESTIGATE,
                     "Asked the network team whether this is the São Paulo office.")
         self.decide("198.51.100.200", EXPECTED, "Company chat.")
+
+    def inspect_executables(self) -> None:
+        """The demo's programs do not exist on this machine."""
 
     @staticmethod
     def _place(address: IPAddress) -> dict:

@@ -24,6 +24,13 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE TABLE IF NOT EXISTS reputation (
     ip TEXT PRIMARY KEY, checked REAL NOT NULL, data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS findings (
+    ip TEXT NOT NULL, exe TEXT NOT NULL, text TEXT NOT NULL, last_seen REAL NOT NULL,
+    PRIMARY KEY (ip, exe, text)
+);
+CREATE TABLE IF NOT EXISTS executables (
+    path TEXT PRIMARY KEY, checked REAL NOT NULL, data TEXT NOT NULL
+);
 """
 
 
@@ -41,7 +48,7 @@ class Store:
         with self._lock:
             self._db.close()
 
-    def record(self, flows: Iterable[Flow], now: float | None = None) -> None:
+    def record(self, flows: list[Flow], now: float | None = None) -> None:
         now = now or time.time()
         # Inbound peers use a new source port each time; storing it would grow without limit.
         rows = {
@@ -56,6 +63,32 @@ class Store:
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT DO UPDATE SET last_seen = excluded.last_seen, scans = scans + 1""",
                 [(*row, now, now) for row in rows])
+        self.add_findings(((f.ip, f.exe, text) for f in flows for text in f.findings), now)
+
+    def add_findings(self, rows: Iterable[tuple[str, str, str]], now: float | None = None) -> None:
+        """Keep what was wrong with a process, so it still counts after the process ends."""
+        with self._lock, self._db:
+            self._db.executemany("INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?)",
+                                 [(*row, now or time.time()) for row in rows])
+
+    def findings(self) -> dict[str, list[str]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT DISTINCT ip, text FROM findings ORDER BY text").fetchall()
+        grouped: dict[str, list[str]] = {}
+        for row in rows:
+            grouped.setdefault(row["ip"], []).append(row["text"])
+        return grouped
+
+    def executables(self) -> dict[str, dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT path, data FROM executables").fetchall()
+        return {row["path"]: json.loads(row["data"]) for row in rows}
+
+    def set_executable(self, path: str, data: dict) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO executables VALUES (?, ?, ?)",
+                             (path, data["checked"], json.dumps(data)))
 
     def flows(self) -> dict[str, list[dict]]:
         with self._lock:
@@ -71,6 +104,8 @@ class Store:
                 "DELETE FROM flows WHERE last_seen < ? AND ip NOT IN (SELECT ip FROM decisions)",
                 (older_than,))
             self._db.execute("DELETE FROM reputation WHERE checked < ?", (older_than,))
+            self._db.execute("DELETE FROM findings WHERE ip NOT IN (SELECT ip FROM flows)")
+            self._db.execute("DELETE FROM executables WHERE path NOT IN (SELECT exe FROM flows)")
 
     def decisions(self) -> dict[str, dict]:
         with self._lock:

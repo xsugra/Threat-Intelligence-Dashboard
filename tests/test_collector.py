@@ -5,6 +5,7 @@ import psutil
 import pytest
 
 from tid import collector
+from tid.process import ProcessInfo
 
 
 def conn(raddr, lport=50000, status="ESTABLISHED", kind=socket.SOCK_STREAM, pid=None):
@@ -36,7 +37,7 @@ def test_without_root_on_macos_own_processes_are_read(monkeypatch, error):
     refused = NS(pid=1, net_connections=denied)
     monkeypatch.setattr(psutil, "net_connections", denied)
     monkeypatch.setattr(psutil, "process_iter", lambda: [refused, readable])
-    monkeypatch.setattr(collector, "_describe", lambda pid, cache: ("curl", "", ""))
+    monkeypatch.setattr(collector, "describe", lambda pid: ProcessInfo("curl"))
     snapshot = collector.collect()
     assert [(f.ip, f.pid) for f in snapshot.flows] == [("8.8.8.8", 7)]
     assert "sudo" in snapshot.limitation

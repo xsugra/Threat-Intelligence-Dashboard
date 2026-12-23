@@ -28,8 +28,8 @@ def _cell(value) -> str:
 def to_csv(endpoints: list[dict]) -> str:
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["ip", "verdict", "evidence", "decision", "note", "processes", "ports",
-                     "asn", "organisation", "country", "city", "first_seen", "last_seen"])
+    writer.writerow(["ip", "verdict", "evidence", "decision", "note", "processes", "sha256",
+                     "ports", "asn", "organisation", "country", "city", "first_seen", "last_seen"])
     for row in endpoints:
         decision = row["decision"] or {}
         writer.writerow(map(_cell, [
@@ -37,6 +37,7 @@ def to_csv(endpoints: list[dict]) -> str:
             "; ".join(f"{r['source']}: {r['text']}" for r in row["reasons"]),
             decision.get("state"), decision.get("note"),
             "; ".join(sorted({f["process"] or "unknown" for f in row["flows"]})),
+            "; ".join(sorted({e["sha256"] for e in row["executables"].values() if e["sha256"]})),
             "; ".join(sorted({f"{f['direction']} {f['proto']}/{f['port']}"
                               for f in row["flows"]})),
             row["asn"], row["org"], row["country"], row["city"],
@@ -46,6 +47,9 @@ def to_csv(endpoints: list[dict]) -> str:
 
 
 def to_json(endpoints: list[dict]) -> str:
+    """Everything except command lines, which can contain passwords."""
+    endpoints = [{**row, "sockets": [{k: v for k, v in socket.items() if k != "command"}
+                                     for socket in row["sockets"]]} for row in endpoints]
     return json.dumps(endpoints, indent=2, ensure_ascii=False)
 
 

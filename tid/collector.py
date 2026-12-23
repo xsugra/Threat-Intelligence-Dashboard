@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import psutil
 
 from tid.addresses import is_public, parse
+from tid.process import ProcessInfo, describe
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +25,11 @@ class Flow:
     pid: int | None = None
     local_port: int = 0
     status: str = ""
+    command: str = ""  # may hold secrets: shown while running, never stored or exported
+    parents: tuple[str, ...] = ()
+    started: float | None = None
+    findings: tuple[str, ...] = ()
+    deleted: bool = False
 
 
 @dataclass
@@ -42,24 +48,6 @@ def _own_connections():
             continue
 
 
-def _describe(pid: int | None, cache: dict) -> tuple[str, str, str]:
-    if pid is None:
-        return "", "", ""
-    if pid not in cache:
-        values = []
-        try:
-            process = psutil.Process(pid)
-            for read in (process.name, process.exe, process.username):
-                try:
-                    values.append(read() or "")
-                except (psutil.Error, OSError, KeyError):
-                    values.append("")
-        except psutil.Error:
-            values = ["", "", ""]
-        cache[pid] = tuple(values)
-    return cache[pid]
-
-
 def collect() -> Snapshot:
     limitation = ""
     try:
@@ -74,7 +62,8 @@ def collect() -> Snapshot:
         if conn.laddr and (conn.status == psutil.CONN_LISTEN or
                            (conn.type == socket.SOCK_DGRAM and not conn.raddr))
     }
-    flows, processes, unowned = [], {}, 0
+    flows, unowned = [], 0
+    processes: dict[int | None, ProcessInfo] = {None: ProcessInfo()}
     for conn, pid in pairs:
         if not conn.raddr or not conn.laddr:
             continue
@@ -84,15 +73,19 @@ def collect() -> Snapshot:
         # Closing sockets no longer belong to a process, so they say nothing about access.
         if pid is None and conn.status == psutil.CONN_ESTABLISHED:
             unowned += 1
-        name, exe, user = _describe(pid, processes)
+        if pid not in processes:
+            processes[pid] = describe(pid)
+        process = processes[pid]
         flows.append(Flow(
             ip=str(address),
             port=conn.raddr.port,
             proto="udp" if conn.type == socket.SOCK_DGRAM else "tcp",
             direction="in" if (conn.type, conn.laddr.port) in listening else "out",
-            process=name, exe=exe, user=user, pid=pid,
+            process=process.name, exe=process.exe, user=process.user, pid=pid,
             local_port=conn.laddr.port,
             status=str(conn.status).replace("CONN_", ""),
+            command=process.command, parents=process.parents, started=process.started,
+            findings=process.findings, deleted=process.deleted,
         ))
     if unowned and not limitation:
         how = "an administrator prompt" if sys.platform == "win32" else "sudo"

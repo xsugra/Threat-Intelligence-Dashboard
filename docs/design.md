@@ -35,10 +35,18 @@ administrator doing triage on a host. It is not a SIEM, an EDR, or a packet snif
 | IPsum: on 3 or more blocklists | suspect |
 | Tor exit node | suspect |
 | At least one source answered, none of the above | clear |
+| Program or script runs from a temporary folder, or from memory only | suspect |
+| Program was changed after it was signed | suspect |
 | No source answered | unchecked |
 
 A decision of "expected" is remembered with the verdict it was made against. If the
 verdict later gets worse, the endpoint returns to "Needs a decision".
+
+Process findings are kept with the address, so they still count after the process has ended.
+These are shown but do not flag anything, because ordinary software does them all the time: no
+signature, no system package, and a file deleted since the process started. Command lines can hold
+passwords. They are shown with obvious secrets hidden, only while the process runs, and are never
+stored or exported.
 
 ## Interface
 

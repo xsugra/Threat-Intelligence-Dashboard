@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
             if message:
                 print(message, file=sys.stderr)
         if args.json:
-            print(json.dumps(rows, indent=2))
+            print(EXPORTERS["json"](rows))
         elif rows:
             _print_rows(rows)
         else:

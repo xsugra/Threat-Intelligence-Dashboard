@@ -6,7 +6,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
@@ -17,6 +17,7 @@ from tid.assess import HOSTILE, RANK, SUSPECT, assess
 from tid.collector import Snapshot, collect
 from tid.feeds import FeedSet
 from tid.geo import GeoDatabase
+from tid.process import fingerprint, inspect
 from tid.store import Store
 
 log = logging.getLogger(__name__)
@@ -90,8 +91,35 @@ class Service:
             self._scan = {"at": time.time(), "connections": len(snapshot.flows),
                           "limitation": snapshot.limitation, "error": ""}
 
+    def inspect_executables(self) -> None:
+        """Hash the programs behind live connections and look up where they come from."""
+        users: dict[str, set[tuple[str, str]]] = {}
+        for ip, flows in self._live.items():
+            for flow in flows:
+                if flow.exe and not flow.deleted:
+                    users.setdefault(flow.exe, set()).add((ip, flow.process))
+        known = self.store.executables()
+        for path, seen in users.items():
+            entry = known.get(path)
+            try:
+                current = fingerprint(path)
+            except OSError:
+                continue
+            if entry is None or entry["fingerprint"] != current:
+                entry = inspect(path)
+                if entry is None:
+                    continue
+                self.store.set_executable(path, entry)
+            if entry["origin"]["state"] == "invalid":
+                self.store.add_findings(
+                    (ip, path, f"{name} was changed after it was signed") for ip, name in seen)
+
     def enrich(self) -> None:
-        """Ask AbuseIPDB about live addresses, a few per scan."""
+        """Slower lookups about live connections, after a scan."""
+        self.inspect_executables()
+        self._ask_abuseipdb()
+
+    def _ask_abuseipdb(self) -> None:
         if not self.abuse.enabled:
             return
         due = [ip for ip in self._live
@@ -146,17 +174,19 @@ class Service:
     def accepts(self, address: IPAddress) -> bool:
         return is_public(address)
 
-    def evaluate(self, address: IPAddress) -> dict:
+    def evaluate(self, address: IPAddress, findings: Iterable[str] = ()) -> dict:
         ip = str(address)
         reputation = self.abuse.cached(ip)
-        verdict, reasons = assess(self.feeds.match(address), reputation, bool(self.feeds.ready))
+        verdict, reasons = assess(self.feeds.match(address), reputation,
+                                  bool(self.feeds.ready), findings)
         return {"ip": ip, "verdict": verdict, "reasons": [asdict(r) for r in reasons],
                 "reputation": reputation, **self.geo.lookup(address)}
 
     def endpoints(self) -> list[dict]:
         now, live, decisions, rows = time.time(), self._live, self.store.decisions(), []
+        findings, executables = self.store.findings(), self.store.executables()
         for ip, flows in self.store.flows().items():
-            row = self.evaluate(parse(ip))
+            row = self.evaluate(parse(ip), findings.get(ip, ()))
             decision = decisions.get(ip)
             last_seen = flows[0]["last_seen"]
             bay = self._bay(row["verdict"], decision)
@@ -167,6 +197,8 @@ class Service:
                 "first_seen": min(flow["first_seen"] for flow in flows), "last_seen": last_seen,
                 "decision": decision, "flows": flows,
                 "sockets": [asdict(flow) for flow in live.get(ip, [])],
+                "executables": {flow["exe"]: executables[flow["exe"]] for flow in flows
+                                if flow["exe"] in executables},
                 "block": block_command(ip),
             })
             rows.append(row)
@@ -203,7 +235,7 @@ class Service:
             return True
         if state not in DECISIONS:
             return False
-        verdict = self.evaluate(address)["verdict"]
+        verdict = self.evaluate(address, self.store.findings().get(str(address), ()))["verdict"]
         self.store.decide(str(address), state, note.strip()[:NOTE_LIMIT], verdict)
         return True
 

@@ -40,6 +40,12 @@ tid export --format stix -o indicators.json
 `scan` and `check` exit with 2 if anything hostile is found, so they work in cron jobs and scripts.
 Both accept `--json`.
 
+## The process behind a connection
+
+Next to the address you see the program, its command line and parent processes, its SHA-256, and
+who vouches for the file: the code signature on macOS and Windows, the system package on Linux.
+Programs and scripts that run from a temporary folder are flagged even if no list knows the address.
+
 ## Sources
 
 | Source | Tells you |
@@ -61,6 +67,8 @@ that no loaded list contains the address. It does not prove that the address is 
 - The page is served on 127.0.0.1 only and loads nothing from other hosts. It has no login, so
   other users logged in to the same machine can open it while it runs.
 - The tool never changes your firewall. It shows a command, and you decide whether to run it.
+- Command lines can contain passwords. They are shown only while the process runs, with obvious
+  secrets hidden, and are never stored or exported.
 - History is kept for 90 days in `~/.tid`. Addresses with a decision are kept until you clear it.
 
 ## Limits

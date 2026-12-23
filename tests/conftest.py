@@ -4,8 +4,8 @@ from tid.collector import Flow, Snapshot
 from tid.service import Service
 
 
-def flow(ip="8.8.8.8", port=443, process="curl", direction="out", **extra):
-    return Flow(ip, port, "tcp", direction, process, f"/usr/bin/{process}", "sam", 42, 50000,
+def flow(ip="8.8.8.8", port=443, process="curl", direction="out", exe=None, **extra):
+    return Flow(ip, port, "tcp", direction, process, exe or f"/usr/bin/{process}", "sam", 42, 50000,
                 "ESTABLISHED", **extra)
 
 

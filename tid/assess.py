@@ -1,5 +1,6 @@
 """Turning evidence into a verdict. The table in docs/design.md mirrors this file."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from tid.feeds import IPSUM_THRESHOLD
@@ -19,7 +20,7 @@ class Reason:
 
 
 def assess(hits: dict[str, str], reputation: dict | None,
-           any_feed_ready: bool) -> tuple[str, list[Reason]]:
+           any_feed_ready: bool, findings: Iterable[str] = ()) -> tuple[str, list[Reason]]:
     reasons = []
     if "feodo" in hits:
         reasons.append(Reason("Feodo Tracker", f"{hits['feodo']} command and control server",
@@ -43,6 +44,8 @@ def assess(hits: dict[str, str], reputation: dict | None,
                               SUSPECT if count >= IPSUM_THRESHOLD else CLEAR))
     if "tor" in hits:
         reasons.append(Reason("Tor Project", "Tor exit node", SUSPECT))
+
+    reasons += [Reason("Process", text, SUSPECT) for text in findings]
 
     reasons.sort(key=lambda reason: -RANK[reason.level])
     if reasons:

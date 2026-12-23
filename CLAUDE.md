@@ -17,6 +17,7 @@ TID_DATA=/tmp/tid tid scan     # keep experiments out of ~/.tid
 | Path | Holds |
 | --- | --- |
 | `tid/collector.py` | Reading connections with psutil |
+| `tid/process.py` | The program behind a connection: hash, origin, parents, findings |
 | `tid/addresses.py` | What counts as public; finding addresses in text |
 | `tid/feeds.py`, `tid/geo.py`, `tid/abuseipdb.py` | Sources |
 | `tid/assess.py` | Evidence to verdict |
@@ -30,6 +31,7 @@ TID_DATA=/tmp/tid tid scan     # keep experiments out of ~/.tid
 
 - A failed or missing lookup is never shown as safe or stored as a score.
 - Observed addresses leave the machine only through AbuseIPDB, and only with a key.
+- Command lines are never stored, exported or logged; they can hold passwords.
 - The server binds to 127.0.0.1. Do not add an option to change that without authentication.
 - The page loads nothing from other hosts. Set text through `textContent`, never `innerHTML`.
 - Every POST needs the `X-TID` header; it is the cross-site request protection.

@@ -226,10 +226,40 @@ function decisionSection(row) {
     row.decision && h("button", { type: "button", class: "plain", onclick: send(null) }, "Clear decision and note"));
 }
 
+const ORIGINS = {
+  signed: (by) => `Signed by ${by || "an unnamed publisher"}`,
+  adhoc: () => "Signed without an identity, so the publisher is unknown",
+  packaged: (by) => `Installed by the system package ${by}`,
+  unsigned: () => "Not signed",
+  unpackaged: () => "Not installed by a system package",
+  invalid: () => "Changed after it was signed",
+  unknown: () => "Origin could not be checked",
+};
+
+function processEntry(flows, row) {
+  const { process, exe } = flows[0];
+  const file = row.executables[exe];
+  const running = row.sockets.filter((s) => s.exe === exe && s.process === process && s.pid);
+  const byPid = [...new Map(running.map((s) => [s.pid, s])).values()];
+  return h("div", { class: "process" },
+    h("b", {}, process || "Unknown process"),
+    exe && h("p", { class: "mono" }, exe),
+    file ? h("p", {}, ORIGINS[file.origin.state](file.origin.by))
+      : exe && h("p", { class: "quiet" }, "The file has not been inspected"),
+    byPid.map((s) => h("div", { class: "instance" },
+      h("p", {}, `PID ${s.pid}${s.started ? `, started ${ago(s.started)}` : ""}`
+        + (s.parents.length ? ` by ${s.parents.join(", from ")}` : "")),
+      s.deleted && h("p", {}, "Its file was replaced or deleted since. This is usual after an update."),
+      s.command && h("code", {}, s.command))),
+    file?.sha256 && h("div", { class: "hash" },
+      h("p", {}, "SHA-256 ", h("a", { href: `https://www.virustotal.com/gui/file/${file.sha256}`,
+        target: "_blank", rel: "noopener noreferrer" }, "Look up on VirusTotal")),
+      h("div", { class: "command" }, h("code", {}, file.sha256), copyButton(file.sha256))),
+    flows.map(flowEntry));
+}
+
 function flowEntry(flow) {
   return h("div", { class: "flow" },
-    h("b", {}, flow.process || "Unknown process"),
-    flow.exe && h("span", { class: "mono" }, flow.exe),
     h("span", {}, `${flow.direction === "in" ? "Accepts connections on" : "Connects to"} port ${flow.port}/${flow.proto}`
       + (flow.user ? ` as ${flow.user}` : "")),
     h("span", { class: "quiet" }, `First seen ${exact(flow.first_seen)}, last seen ${ago(flow.last_seen)}, in ${plural(flow.scans, "scan")}`));
@@ -239,7 +269,7 @@ function renderDetail() {
   const row = state.endpoints.find((r) => r.ip === selected);
   const { last_seen, sockets, flows, ...stable } = row ?? {};
   const key = row && [stable, flows.map((f) => [f.process, f.exe, f.user, f.port, f.direction]),
-    unique(sockets.map((s) => s.pid)), minute(), loadedLists()];
+    unique(sockets.map((s) => `${s.pid} ${s.deleted}`)), minute(), loadedLists()];
   if (!changed("detail", key ?? null)) return;
   const typing = document.activeElement?.id === "note" ? document.activeElement.selectionStart : null;
   if (!row) {
@@ -248,7 +278,6 @@ function renderDetail() {
       : "When this machine connects to a public address, it appears on the board."));
     return;
   }
-  const pids = unique(sockets.map((s) => s.pid).filter(Boolean));
   const ip = encodeURIComponent(row.ip);
   const links = [["VirusTotal", `https://www.virustotal.com/gui/ip-address/${ip}`],
     ["AbuseIPDB", `https://www.abuseipdb.com/check/${ip}`], ["Shodan", `https://www.shodan.io/host/${ip}`],
@@ -265,8 +294,8 @@ function renderDetail() {
       row.reputation && h("p", { class: "quiet" }, `AbuseIPDB answer is ${age(state.now - row.reputation.checked)} old`
         + (row.reputation.allowlisted ? "; the address is on its allowlist." : "."))),
     decisionSection(row),
-    h("section", {}, h("h3", {}, "Process"), flows.map(flowEntry),
-      pids.length > 0 && h("p", {}, `Running now as PID ${pids.join(", ")}`)),
+    h("section", {}, h("h3", {}, "Process"), [...Map.groupBy(flows, (f) => JSON.stringify([f.process, f.exe])).values()]
+      .map((group) => processEntry(group, row))),
     h("section", {}, h("h3", {}, "Block this address"),
       h("p", {}, "Run this yourself in a terminal. It lasts until the firewall or routes are reset."),
       h("div", { class: "command" }, h("code", {}, row.block), copyButton(row.block))),
