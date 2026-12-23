@@ -58,17 +58,18 @@ def test_describe_a_real_process():
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
 def test_program_in_a_temporary_folder_is_found(tmp_path):
-    copy = tmp_path / "sleeper"
-    copy.write_bytes(Path("/bin/sleep").read_bytes())
+    copy = tmp_path / "waiter"
+    # Not a coreutils program: the Rust versions quit when their file is renamed.
+    copy.write_bytes(Path("/bin/bash").read_bytes())
     copy.chmod(0o755)
-    child = subprocess.Popen([copy, "30"])
+    child = subprocess.Popen([copy, "-c", "read"], stdin=subprocess.PIPE)
     try:
-        assert describe(child.pid).findings == ("sleeper runs from a temporary folder",)
+        assert describe(child.pid).findings == ("waiter runs from a temporary folder",)
         copy.unlink()
         assert describe(child.pid).deleted
     finally:
         child.kill()
-        child.wait()
+        child.communicate()
 
 
 def test_inspect(tmp_path):
