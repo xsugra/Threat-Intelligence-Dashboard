@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "threat-intelligence-dashboard"
+description = "See which process on this machine talks to whom, and decide whether it should."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Samuel Šugra" }]
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = [
+    "Flask>=3.1,<4",
+    "maxminddb>=2.6,<4",
+    "psutil>=6,<8",
+    "python-dotenv>=1,<2",
+    "requests>=2.32,<3",
+    "waitress>=3,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.9"]
+
+[project.scripts]
+tid = "tid.cli:main"
+
+[tool.setuptools]
+packages = ["tid", "tid.static", "tid.static.fonts"]
+
+[tool.setuptools.package-data]
+"*" = ["*.html", "*.css", "*.js", "*.json", "*.svg", "*.woff2", "OFL.txt"]
+
+[tool.setuptools.dynamic]
+version = { attr = "tid.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM"]
+ignore = ["S110", "S112"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"tid/demo.py" = ["S108"]

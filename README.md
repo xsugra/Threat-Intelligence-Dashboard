@@ -1,148 +1,87 @@
 # Threat Intelligence Dashboard
 
-A lightweight Python project that scans active outbound network connections, geolocates remote IPs, checks their reputation with AbuseIPDB, and renders everything on an interactive map.
+See which process on your machine is talking to whom, whether the other side is on a threat
+list, and record what you decided about it.
 
-![Dashboard map preview](assets/img.png)
+![The board in demo mode](assets/board.png)
 
-## Why this project
+Each strip is one remote address. Flagged ones wait under "Needs a decision" until you mark them
+expected, start investigating or confirm them as hostile. If the evidence about an address you
+accepted gets worse, it comes back.
 
-This tool helps you quickly answer:
-- Which remote servers is my machine connected to right now?
-- Where are those endpoints geographically?
-- Which endpoints look suspicious based on abuse reputation?
+## Start
 
-It is useful for personal threat-hunting demos, SOC portfolio projects, and network visibility labs.
-
-## Features
-
-- Live collection of active internet connections (`psutil`)
-- IP geolocation (city/country + coordinates) via `ip-api.com`
-- Threat scoring (`0-100`) via AbuseIPDB API
-- Visual risk highlighting on map:
-  - Green marker/line = lower risk
-  - Red marker/line = higher risk (score > 20)
-- Single-file interactive map output: `mapa_siete.html`
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A[main.py] --> B[psutil.net_connections]
-    A --> C[ip_location.py]
-    A --> D[ip_abuse.py]
-    C --> E[ip-api.com]
-    D --> F[AbuseIPDB API]
-    A --> G[folium map]
-    G --> H[mapa_siete.html]
-```
-
-## Project structure
-
-```text
-Threat-Intelligence-Dashboard/
-├── main.py              # Entry point and map generation
-├── ip_location.py       # Geolocation lookup
-├── ip_abuse.py          # AbuseIPDB reputation lookup
-├── requirements.txt
-├── .env.example
-├── assets/
-│   └── map-preview.svg
-└── mapa_siete.html      # Generated output (example)
-```
-
-## Prerequisites
-
-- Python 3.10+ (tested in your workspace with Python 3.14 environment)
-- Internet access for API calls
-- Optional: AbuseIPDB API key (without it, threat scores default to 0)
-
-## Installation
+Requires Python 3.11 or newer. Runs on Linux, macOS and Windows.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install .
+tid update --geo
+tid serve
 ```
 
-## Configuration
+On Windows, activate with `.venv\Scripts\activate`. `tid update --geo` downloads the blocklists and
+about 76 MB of location data; leave out `--geo` to skip the latter.
 
-1. Copy environment template:
+To look around with invented data first, run `tid serve --demo`.
+
+The operating system hides other users' processes. To see the whole host, run
+`sudo TID_DATA="$HOME/.tid" .venv/bin/tid serve`, or use an administrator prompt on Windows.
+
+## Command line
 
 ```bash
-cp .env.example .env
+tid scan                          # scan once and print
+tid check 203.0.113.7 1[.]2[.]3[.]4
+tid check < /var/log/auth.log     # check every address in a log
+tid export --format stix -o indicators.json
 ```
 
-2. Edit `.env` and insert your key:
+`scan` and `check` exit with 2 if anything hostile is found, so they work in cron jobs and scripts.
+Both accept `--json`.
 
-```dotenv
-ABUSEIPDB_API_KEY=your_abuseipdb_api_key_here
-```
+## Sources
 
-> Keep `.env` private. Never commit real API keys.
+| Source | Tells you |
+| --- | --- |
+| [Feodo Tracker](https://feodotracker.abuse.ch/) | Botnet command and control servers |
+| [C2IntelFeeds](https://github.com/drb-ra/C2IntelFeeds) | Command and control servers, last 30 days |
+| [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | Networks run by criminal operators |
+| [Tor exit nodes](https://check.torproject.org/) | Traffic leaving Tor |
+| [IPsum](https://github.com/stamparm/ipsum) | How many public blocklists carry an address |
+| [AbuseIPDB](https://www.abuseipdb.com/) (optional) | Abuse reports and a confidence score |
 
-## Run
+How evidence becomes a verdict is a short table in [docs/design.md](docs/design.md). "Clear" means
+that no loaded list contains the address. It does not prove that the address is safe.
+
+## Privacy and security
+
+- Lists and location data are downloaded whole and compared locally. The addresses you connect to
+  are not sent anywhere, unless you set `ABUSEIPDB_API_KEY` (see `.env.example`).
+- The page is served on 127.0.0.1 only and loads nothing from other hosts. It has no login, so
+  other users logged in to the same machine can open it while it runs.
+- The tool never changes your firewall. It shows a command, and you decide whether to run it.
+- History is kept for 90 days in `~/.tid`. Addresses with a decision are kept until you clear it.
+
+## Limits
+
+It takes a snapshot every 30 seconds, so shorter connections can be missed. It sees addresses, not
+content or host names. Use it for triage next to an EDR or network sensor, not in place of one.
+
+## Development
 
 ```bash
-python3 main.py
+python -m pip install -e '.[dev]'
+pytest -q && ruff check .
 ```
 
-Expected behavior:
-- Scans active network connections
-- Resolves remote IP locations
-- Pulls abuse scores
-- Generates `mapa_siete.html`
+[docs/design.md](docs/design.md) explains the decisions, [docs/roadmap.md](docs/roadmap.md) what
+could come next, and `CLAUDE.md` with `.claude/skills/` guides work with Claude Code.
 
-Open the output map in your browser:
+## Licence and credits
 
-```bash
-open mapa_siete.html
-```
+MIT, see [LICENSE](LICENSE). Built by Samuel Šugra.
 
-## Visualization output
-
-- Preview image: `assets/map-preview.svg`
-- Real interactive result: `mapa_siete.html`
-
-The interactive HTML includes click-able markers with:
-- City and country
-- IP address
-- Threat score percentage
-
-## Security and privacy notes
-
-- This project inspects active network connections on your local machine.
-- Geolocation is approximate and based on public IP intelligence.
-- Abuse scores are external reputation signals, not proof of compromise.
-- Rotate your API key immediately if it has ever been exposed publicly.
-- Consider running with elevated permissions only when necessary.
-
-## Troubleshooting
-
-- `AccessDenied` / permission error:
-  - Re-run with elevated privileges (`sudo`) if required by your OS policy.
-- All threat scores are `0`:
-  - Verify `ABUSEIPDB_API_KEY` is set correctly in `.env`.
-- Empty or incomplete map:
-  - Ensure there are active remote connections when running scan.
-- API/network failures:
-  - Check internet connectivity and third-party API availability.
-
-## Roadmap ideas
-
-- Add CLI flags (risk threshold, max connections, output file)
-- Export results to CSV/JSON
-- Add unit tests for IP filtering and scoring logic
-- Add optional DNS/domain enrichment
-- Containerize with Docker
-
-## License
-
-This repository is provided under the MIT License. See [LICENSE](LICENSE).
-
-## Author
-
-Built by Samuel Sugra as a cybersecurity portfolio project.
-
-# Threat-Intelligence-Dashboard
-# Threat-Intelligence-Dashboard
+Location data by [DB-IP](https://db-ip.com), CC BY 4.0, and RouteViews, packaged by
+[ip-location-db](https://github.com/sapics/ip-location-db). Map from Natural Earth. Typeface
+[B612](https://b612-font.com/), SIL Open Font License.
