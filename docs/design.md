@@ -36,6 +36,7 @@ administrator doing triage on a host. It is not a SIEM, an EDR, or a packet snif
 | Tor exit node | suspect |
 | At least one source answered, none of the above | clear |
 | Program or script runs from a temporary folder, or from memory only | suspect |
+| Regular contact by a program nobody vouches for (see below) | suspect |
 | Program was changed after it was signed | suspect |
 | No source answered | unchecked |
 
@@ -47,6 +48,21 @@ These are shown but do not flag anything, because ordinary software does them al
 signature, no system package, and a file deleted since the process started. Command lines can hold
 passwords. They are shown with obvious secrets hidden, only while the process runs, and are never
 stored or exported.
+
+### Regular contact
+
+The time of each new outgoing connection is kept per address and port. Twelve or more contacts
+count as regular when the median deviation from the period is at most 20% and four in five
+intervals are within half a period of it. In simulations of 200 contacts each, random traffic
+(Poisson and log-normal) never reached this in 300 runs. Beacons with up to 37% jitter were found
+in every run, with 50% jitter in about two of three at a 60 second period.
+
+Regularity alone is not suspicious: mail, chat and update checks do the same. It flags an address
+only if the program is not signed or packaged, is an interpreter, or was never seen. Otherwise it
+is shown without changing the verdict.
+
+It cannot see periods under 30 seconds, one connection that stays open, or a server that closes
+first within a single scan. A daily beacon needs twelve days.
 
 ## Interface
 

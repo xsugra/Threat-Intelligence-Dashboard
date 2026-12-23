@@ -7,7 +7,10 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from tid.beacons import Rhythm
 from tid.collector import Flow
+
+CONTACTS_KEPT = 100  # for each address and port
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS flows (
@@ -27,6 +30,13 @@ CREATE TABLE IF NOT EXISTS reputation (
 CREATE TABLE IF NOT EXISTS findings (
     ip TEXT NOT NULL, exe TEXT NOT NULL, text TEXT NOT NULL, last_seen REAL NOT NULL,
     PRIMARY KEY (ip, exe, text)
+);
+CREATE TABLE IF NOT EXISTS contacts (
+    ip TEXT NOT NULL, port INTEGER NOT NULL, seen REAL NOT NULL, PRIMARY KEY (ip, port, seen)
+);
+CREATE TABLE IF NOT EXISTS rhythms (
+    ip TEXT NOT NULL, port INTEGER NOT NULL, period REAL NOT NULL, spread REAL NOT NULL,
+    contacts INTEGER NOT NULL, since REAL NOT NULL, until REAL NOT NULL, PRIMARY KEY (ip, port)
 );
 CREATE TABLE IF NOT EXISTS executables (
     path TEXT PRIMARY KEY, checked REAL NOT NULL, data TEXT NOT NULL
@@ -80,6 +90,36 @@ class Store:
             grouped.setdefault(row["ip"], []).append(row["text"])
         return grouped
 
+    def add_contacts(self, targets: Iterable[tuple[str, int]], now: float) -> None:
+        targets = list(targets)
+        with self._lock, self._db:
+            self._db.executemany("INSERT OR IGNORE INTO contacts VALUES (?, ?, ?)",
+                                 [(ip, port, now) for ip, port in targets])
+            self._db.executemany(
+                """DELETE FROM contacts WHERE ip = ?1 AND port = ?2 AND seen NOT IN (
+                       SELECT seen FROM contacts WHERE ip = ?1 AND port = ?2
+                       ORDER BY seen DESC LIMIT ?3)""",
+                [(ip, port, CONTACTS_KEPT) for ip, port in targets])
+
+    def contacts(self, ip: str, port: int) -> list[float]:
+        with self._lock:
+            return [row["seen"] for row in self._db.execute(
+                "SELECT seen FROM contacts WHERE ip = ? AND port = ? ORDER BY seen", (ip, port))]
+
+    def set_rhythm(self, ip: str, port: int, rhythm: Rhythm) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO rhythms VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (ip, port, rhythm.period, rhythm.spread, rhythm.contacts,
+                              rhythm.since, rhythm.until))
+
+    def rhythms(self) -> dict[str, list[dict]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM rhythms ORDER BY port").fetchall()
+        grouped: dict[str, list[dict]] = {}
+        for row in rows:
+            grouped.setdefault(row["ip"], []).append(dict(row))
+        return grouped
+
     def executables(self) -> dict[str, dict]:
         with self._lock:
             rows = self._db.execute("SELECT path, data FROM executables").fetchall()
@@ -105,6 +145,8 @@ class Store:
                 (older_than,))
             self._db.execute("DELETE FROM reputation WHERE checked < ?", (older_than,))
             self._db.execute("DELETE FROM findings WHERE ip NOT IN (SELECT ip FROM flows)")
+            self._db.execute("DELETE FROM contacts WHERE seen < ?", (older_than,))
+            self._db.execute("DELETE FROM rhythms WHERE ip NOT IN (SELECT ip FROM flows)")
             self._db.execute("DELETE FROM executables WHERE path NOT IN (SELECT exe FROM flows)")
 
     def decisions(self) -> dict[str, dict]:

@@ -27,7 +27,8 @@ def _parser() -> argparse.ArgumentParser:
 
     serve = commands.add_parser("serve", help="open the dashboard")
     serve.add_argument("--port", type=int, default=8787)
-    serve.add_argument("--interval", type=int, default=30, help="seconds between scans (min 5)")
+    serve.add_argument("--interval", type=int, default=5,
+                       help="seconds between scans (at least 2, default 5)")
     serve.add_argument("--no-open", action="store_true", help="do not open a browser")
     serve.add_argument("--demo", action="store_true", help="use invented data, touch nothing")
 
@@ -73,7 +74,7 @@ def _serve(args) -> int:
         service = DemoService()
     else:
         service = Service(data_directory(), os.getenv("ABUSEIPDB_API_KEY"))
-    service.interval = max(5, args.interval)
+    service.interval = max(2, args.interval)
     try:
         server = create_server(create_app(service), host="127.0.0.1", port=args.port, threads=8)
     except OSError as error:

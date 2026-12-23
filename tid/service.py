@@ -13,11 +13,12 @@ from pathlib import Path
 
 from tid.abuseipdb import CACHE_FOR, AbuseIPDB
 from tid.addresses import IPAddress, extract, is_public, parse
-from tid.assess import HOSTILE, RANK, SUSPECT, assess
-from tid.collector import Snapshot, collect
+from tid.assess import HOSTILE, RANK, SUSPECT, Reason, assess
+from tid.beacons import ContactTracker, find_rhythm, period_text
+from tid.collector import CLOSING, ProcessCache, Snapshot, collect
 from tid.feeds import FeedSet
 from tid.geo import GeoDatabase
-from tid.process import fingerprint, inspect
+from tid.process import fingerprint, inspect, vouched
 from tid.store import Store
 
 log = logging.getLogger(__name__)
@@ -57,14 +58,17 @@ class Service:
     demo = False
 
     def __init__(self, directory: Path, abuse_key: str | None = None,
-                 collector: Callable[[], Snapshot] = collect):
+                 collector: Callable[[], Snapshot] | None = None):
         self.store = Store(directory / "tid.sqlite3")
         self.feeds = FeedSet(directory / "feeds")
         self.geo = GeoDatabase(directory / "geo")
         self.abuse = AbuseIPDB(self.store, abuse_key)
         self.host = socket.gethostname()
-        self.interval = 30
-        self._collect = collector
+        self.interval = 5
+        processes = ProcessCache()
+        self._collect = collector or (lambda: collect(processes))
+        self._contacts = ContactTracker()
+        self._pause = 0.0  # actual time between scans, longer than interval on a slow host
         self._scan_lock = threading.Lock()
         self._live: dict[str, list] = {}
         self._scan = {"at": None, "connections": 0, "limitation": "", "error": ""}
@@ -76,9 +80,11 @@ class Service:
 
     def scan(self) -> None:
         with self._scan_lock:
+            now = time.time()
             try:
                 snapshot = self._collect()
-                self.store.record(snapshot.flows)
+                self.store.record(snapshot.flows, now)
+                self._time_contacts(snapshot, now)
             except Exception as error:
                 log.exception("Scan failed")
                 self._live = {}
@@ -90,6 +96,15 @@ class Service:
             self._live = live
             self._scan = {"at": time.time(), "connections": len(snapshot.flows),
                           "limitation": snapshot.limitation, "error": ""}
+
+    def _time_contacts(self, snapshot: Snapshot, now: float) -> None:
+        interval = max(self.interval, self._pause)
+        targets = self._contacts.observe(snapshot.flows, now, interval)
+        self.store.add_contacts(targets, now)
+        for ip, port in targets:
+            rhythm = find_rhythm(self.store.contacts(ip, port), interval)
+            if rhythm:
+                self.store.set_rhythm(ip, port, rhythm)
 
     def inspect_executables(self) -> None:
         """Hash the programs behind live connections and look up where they come from."""
@@ -133,8 +148,11 @@ class Service:
         """Scan forever. Runs in a daemon thread."""
         last_feed_attempt, last_prune = 0.0, 0.0
         while True:
+            started = time.monotonic()
             try:
                 self.scan()
+                # Never spend more than a twentieth of the time on scanning.
+                self._pause = max(self.interval, 20 * (time.monotonic() - started))
                 self.enrich()
                 now = time.time()
                 if self.feeds.due(FEED_MAX_AGE) and now - last_feed_attempt > FEED_RETRY:
@@ -145,7 +163,7 @@ class Service:
                     self.store.prune(now - KEEP)
             except Exception:
                 log.exception("Monitoring step failed")
-            self._wake.wait(self.interval)
+            self._wake.wait(max(0.5, self._pause - (time.monotonic() - started)))
             self._wake.clear()
 
     def scan_now(self) -> None:
@@ -174,31 +192,52 @@ class Service:
     def accepts(self, address: IPAddress) -> bool:
         return is_public(address)
 
-    def evaluate(self, address: IPAddress, findings: Iterable[str] = ()) -> dict:
+    def evaluate(self, address: IPAddress, extra: Iterable[Reason] = ()) -> dict:
         ip = str(address)
         reputation = self.abuse.cached(ip)
         verdict, reasons = assess(self.feeds.match(address), reputation,
-                                  bool(self.feeds.ready), findings)
+                                  bool(self.feeds.ready), extra)
         return {"ip": ip, "verdict": verdict, "reasons": [asdict(r) for r in reasons],
                 "reputation": reputation, **self.geo.lookup(address)}
+
+    @staticmethod
+    def _describe_rhythms(rhythms: list[dict], flows: list[dict], executables: dict) -> list[dict]:
+        """Add who keeps each rhythm, and whether that alone deserves a decision."""
+        described = []
+        for rhythm in rhythms:
+            owners = {(f["process"], f["exe"]) for f in flows
+                      if f["direction"] == "out" and f["port"] == rhythm["port"] and f["process"]}
+            trusted = bool(owners) and all(
+                vouched(name, executables.get(exe, {}).get("origin", {}).get("state", ""))
+                for name, exe in owners)
+            who = " and ".join(sorted({name for name, _ in owners})) or "An unseen process"
+            described.append({**rhythm, "flagged": not trusted, "who": who, "text":
+                              f"{who} connects about every {period_text(rhythm['period'])}"})
+        return described
 
     def endpoints(self) -> list[dict]:
         now, live, decisions, rows = time.time(), self._live, self.store.decisions(), []
         findings, executables = self.store.findings(), self.store.executables()
+        all_rhythms = self.store.rhythms()
         for ip, flows in self.store.flows().items():
-            row = self.evaluate(parse(ip), findings.get(ip, ()))
+            rhythms = self._describe_rhythms(all_rhythms.get(ip, []), flows, executables)
+            row = self.evaluate(parse(ip), [
+                *(Reason("Process", text, SUSPECT) for text in findings.get(ip, ())),
+                *(Reason("Timing", r["text"], SUSPECT) for r in rhythms if r["flagged"])])
+            is_open = any(flow.status not in CLOSING for flow in live.get(ip, ()))
             decision = decisions.get(ip)
             last_seen = flows[0]["last_seen"]
             bay = self._bay(row["verdict"], decision)
             if bay == "quiet" and ip not in live and now - last_seen > RECENT:
                 continue
             row.update({
-                "bay": bay, "live": ip in live,
+                "bay": bay, "live": is_open,
                 "first_seen": min(flow["first_seen"] for flow in flows), "last_seen": last_seen,
                 "decision": decision, "flows": flows,
                 "sockets": [asdict(flow) for flow in live.get(ip, [])],
                 "executables": {flow["exe"]: executables[flow["exe"]] for flow in flows
                                 if flow["exe"] in executables},
+                "rhythms": [{**r, "times": self.store.contacts(ip, r["port"])} for r in rhythms],
                 "block": block_command(ip),
             })
             rows.append(row)
@@ -235,7 +274,8 @@ class Service:
             return True
         if state not in DECISIONS:
             return False
-        verdict = self.evaluate(address, self.store.findings().get(str(address), ()))["verdict"]
+        verdict = next((row["verdict"] for row in self.endpoints() if row["ip"] == str(address)),
+                       None) or self.evaluate(address)["verdict"]
         self.store.decide(str(address), state, note.strip()[:NOTE_LIMIT], verdict)
         return True
 

@@ -31,7 +31,7 @@ const drawn = {};         // part -> signature of what is on screen
 // Helpers
 
 function h(tag, props = {}, ...children) {
-  const svg = ["path", "circle", "line", "title", "g"].includes(tag);
+  const svg = ["svg", "path", "circle", "line", "title", "g"].includes(tag);
   const node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
     if (value === null || value === undefined || value === false) continue;
@@ -112,6 +112,7 @@ function ports(row) {
 
 function finding(row) {
   if (row.reasons.length) return row.reasons.map((r) => r.text).join(". ");
+  if (row.rhythms?.length) return row.rhythms.map((r) => r.text).join(". ");
   if (row.verdict === "unchecked") return "No source has been loaded";
   const [ready, all] = [loadedLists(), state.sources.feeds.length];
   return ready === all ? `Not on any of ${all} lists` : `Not on the ${ready} of ${all} lists loaded`;
@@ -140,7 +141,7 @@ function visible() {
   return state.endpoints.filter((row) => {
     if ($("live-only").checked && !row.live) return false;
     const text = [row.ip, row.org, row.city, row.country, row.asn && `as${row.asn}`, VERDICTS[row.verdict],
-      ...row.flows.flatMap((f) => [f.process, f.exe, f.user, portName(f)])].join(" ").toLowerCase();
+      row.rhythms.length && "regular", ...row.flows.flatMap((f) => [f.process, f.exe, f.user, portName(f)])].join(" ").toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }
@@ -226,6 +227,19 @@ function decisionSection(row) {
     row.decision && h("button", { type: "button", class: "plain", onclick: send(null) }, "Clear decision and note"));
 }
 
+function rhythmEntry(r) {
+  const start = r.times[0], span = Math.max(1, r.times.at(-1) - start);
+  const ticks = h("svg", { class: "ticks", viewBox: "0 0 380 26", preserveAspectRatio: "none", role: "img",
+    "aria-label": `${r.times.length} contacts from ${exact(start)} to ${exact(r.times.at(-1))}` },
+  r.times.map((t) => h("line", { x1: 2 + (t - start) / span * 376, x2: 2 + (t - start) / span * 376, y1: 3, y2: 23 })));
+  return h("div", { class: "rhythm" },
+    h("p", {}, `${r.text} on port ${r.port}, usually within ${Math.max(1, Math.round(r.spread * 100))}% of that.`),
+    ticks, h("p", { class: "ends quiet" }, h("span", {}, ago(start)), h("span", {}, ago(r.times.at(-1)))),
+    h("p", { class: "quiet" }, r.flagged
+      ? "Malware reports to its server like this. So do monitoring scripts and self-installed tools."
+      : "Not flagged, because the program is signed or from a system package. Mail, chat and update checks look the same."));
+}
+
 const ORIGINS = {
   signed: (by) => `Signed by ${by || "an unnamed publisher"}`,
   adhoc: () => "Signed without an identity, so the publisher is unknown",
@@ -282,7 +296,7 @@ function renderDetail() {
   const links = [["VirusTotal", `https://www.virustotal.com/gui/ip-address/${ip}`],
     ["AbuseIPDB", `https://www.abuseipdb.com/check/${ip}`], ["Shodan", `https://www.shodan.io/host/${ip}`],
     ["GreyNoise", `https://viz.greynoise.io/ip/${ip}`]];
-  $("detail").replaceChildren(
+  $("detail").replaceChildren(...[
     h("button", { type: "button", class: "back", onclick: closeDetail }, "Back to the board"),
     h("div", { class: "head" }, h("h2", {}, row.ip), copyButton(row.ip)),
     h("p", { class: "where" }, [row.org || "Unknown network", row.asn && `AS${row.asn}`, place(row)].filter(Boolean).join(", ")),
@@ -294,13 +308,15 @@ function renderDetail() {
       row.reputation && h("p", { class: "quiet" }, `AbuseIPDB answer is ${age(state.now - row.reputation.checked)} old`
         + (row.reputation.allowlisted ? "; the address is on its allowlist." : "."))),
     decisionSection(row),
+    row.rhythms.length > 0 && h("section", {}, h("h3", {}, "Regular contact"), row.rhythms.map(rhythmEntry)),
     h("section", {}, h("h3", {}, "Process"), [...Map.groupBy(flows, (f) => JSON.stringify([f.process, f.exe])).values()]
       .map((group) => processEntry(group, row))),
     h("section", {}, h("h3", {}, "Block this address"),
       h("p", {}, "Run this yourself in a terminal. It lasts until the firewall or routes are reset."),
       h("div", { class: "command" }, h("code", {}, row.block), copyButton(row.block))),
     h("section", {}, h("h3", {}, "Look further"), h("p", {}, "These sites will see the address."),
-      h("p", { class: "links" }, links.map(([name, href]) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, name)))));
+      h("p", { class: "links" }, links.map(([name, href]) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, name)))),
+  ].filter(Boolean));
   if (typing !== null) { $("note").focus({ preventScroll: true }); $("note").setSelectionRange(typing, typing); }
 }
 

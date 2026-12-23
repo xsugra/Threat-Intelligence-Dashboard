@@ -18,6 +18,7 @@ TID_DATA=/tmp/tid tid scan     # keep experiments out of ~/.tid
 | --- | --- |
 | `tid/collector.py` | Reading connections with psutil |
 | `tid/process.py` | The program behind a connection: hash, origin, parents, findings |
+| `tid/beacons.py` | Timing new connections and finding regular contact |
 | `tid/addresses.py` | What counts as public; finding addresses in text |
 | `tid/feeds.py`, `tid/geo.py`, `tid/abuseipdb.py` | Sources |
 | `tid/assess.py` | Evidence to verdict |

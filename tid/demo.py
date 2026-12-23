@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from tid.addresses import IPAddress
+from tid.beacons import find_rhythm
 from tid.collector import Flow, Snapshot
 from tid.feeds import FEEDS, Index
 from tid.service import EXPECTED, INVESTIGATE, Service
@@ -87,6 +88,7 @@ class DemoService(Service):
         self.store.record([Flow("192.0.2.144", 9001, "tcp", "out", "firefox",
                                 "/usr/lib/firefox/firefox", "analyst")], now - 5 * 3600)
         self.store.record([f for f in flows if f.process == "sshd"], now - 7200)
+        self.store.record([f for f in flows if f.process == "update-helper"], now - 1800)
         for path in {flow.exe for flow in flows}:
             packaged = not path.startswith("/tmp/")
             self.store.set_executable(path, {
@@ -94,6 +96,14 @@ class DemoService(Service):
                 "origin": {"state": "packaged" if packaged else "unpackaged",
                            "by": path.rsplit("/", 1)[-1] if packaged else ""},
                 "fingerprint": "demo", "checked": now})
+        # Invented rhythms: a beacon with some jitter, and a chat client keeping in touch.
+        for ip, port, period, jitter in (("203.0.113.66", 8443, 60, .2),
+                                         ("198.51.100.200", 443, 300, .02)):
+            times = [now - 20 - period * (30 - i) + period * jitter * ((i * 7) % 5 / 5)
+                     for i in range(31)]
+            for moment in times:
+                self.store.add_contacts([(ip, port)], moment)
+            self.store.set_rhythm(ip, port, find_rhythm(times, self.interval))
         self.scan()
         self.decide("203.0.113.9", INVESTIGATE,
                     "Asked the network team whether this is the São Paulo office.")

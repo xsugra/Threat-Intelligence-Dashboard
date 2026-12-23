@@ -3,7 +3,8 @@
 import logging
 import socket
 import sys
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, replace
 
 import psutil
 
@@ -11,6 +12,10 @@ from tid.addresses import is_public, parse
 from tid.process import ProcessInfo, describe
 
 log = logging.getLogger(__name__)
+
+
+# States of a connection that has ended but is still listed.
+CLOSING = {"TIME_WAIT", "CLOSE_WAIT", "CLOSE", "CLOSING", "LAST_ACK", "FIN_WAIT1", "FIN_WAIT2"}
 
 
 @dataclass(frozen=True)
@@ -48,7 +53,41 @@ def _own_connections():
             continue
 
 
-def collect() -> Snapshot:
+class ProcessCache:
+    """Remembers processes between scans, because describing one costs far more than a scan."""
+
+    KEEP = 60  # seconds; a process can change its command line without changing its file
+
+    def __init__(self):
+        self._entries: dict[int, tuple[tuple, float, ProcessInfo]] = {}
+        self._owners: dict[tuple, ProcessInfo] = {}
+
+    def describe(self, pid: int) -> ProcessInfo:
+        try:
+            process = psutil.Process(pid)
+            try:
+                identity = (process.create_time(), process.exe())
+            except psutil.AccessDenied:
+                identity = (process.create_time(), "")
+        except (psutil.Error, OSError):
+            return ProcessInfo()
+        entry = self._entries.get(pid)
+        if entry is None or entry[0] != identity or time.monotonic() - entry[1] > self.KEEP:
+            entry = (identity, time.monotonic(), describe(pid))
+            self._entries[pid] = entry
+        return entry[2]
+
+    def owner(self, connection: tuple) -> ProcessInfo:
+        """Who had a connection that is now closing and no longer belongs to a process."""
+        return replace(self._owners.get(connection, ProcessInfo()), command="")
+
+    def finish(self, owners: dict[tuple, ProcessInfo], pids: set[int]) -> None:
+        self._owners = owners
+        self._entries = {pid: entry for pid, entry in self._entries.items() if pid in pids}
+
+
+def collect(cache: ProcessCache | None = None) -> Snapshot:
+    cache = cache or ProcessCache()
     limitation = ""
     try:
         pairs = [(conn, conn.pid) for conn in psutil.net_connections(kind="inet")]
@@ -63,7 +102,8 @@ def collect() -> Snapshot:
                            (conn.type == socket.SOCK_DGRAM and not conn.raddr))
     }
     flows, unowned = [], 0
-    processes: dict[int | None, ProcessInfo] = {None: ProcessInfo()}
+    processes: dict[int, ProcessInfo] = {}
+    owners: dict[tuple, ProcessInfo] = {}
     for conn, pid in pairs:
         if not conn.raddr or not conn.laddr:
             continue
@@ -73,9 +113,15 @@ def collect() -> Snapshot:
         # Closing sockets no longer belong to a process, so they say nothing about access.
         if pid is None and conn.status == psutil.CONN_ESTABLISHED:
             unowned += 1
-        if pid not in processes:
-            processes[pid] = describe(pid)
-        process = processes[pid]
+        connection = (conn.type, conn.laddr.port, address, conn.raddr.port)
+        if pid is None:
+            process = cache.owner(connection)
+        else:
+            if pid not in processes:
+                processes[pid] = cache.describe(pid)
+            process = processes[pid]
+        if process.name:
+            owners[connection] = process
         flows.append(Flow(
             ip=str(address),
             port=conn.raddr.port,
@@ -87,6 +133,7 @@ def collect() -> Snapshot:
             command=process.command, parents=process.parents, started=process.started,
             findings=process.findings, deleted=process.deleted,
         ))
+    cache.finish(owners, set(processes))
     if unowned and not limitation:
         how = "an administrator prompt" if sys.platform == "win32" else "sudo"
         limitation = (f"Connections without a visible process: {unowned}. "

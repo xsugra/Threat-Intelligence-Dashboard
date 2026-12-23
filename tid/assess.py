@@ -20,7 +20,7 @@ class Reason:
 
 
 def assess(hits: dict[str, str], reputation: dict | None,
-           any_feed_ready: bool, findings: Iterable[str] = ()) -> tuple[str, list[Reason]]:
+           any_feed_ready: bool, extra: Iterable[Reason] = ()) -> tuple[str, list[Reason]]:
     reasons = []
     if "feodo" in hits:
         reasons.append(Reason("Feodo Tracker", f"{hits['feodo']} command and control server",
@@ -45,7 +45,7 @@ def assess(hits: dict[str, str], reputation: dict | None,
     if "tor" in hits:
         reasons.append(Reason("Tor Project", "Tor exit node", SUSPECT))
 
-    reasons += [Reason("Process", text, SUSPECT) for text in findings]
+    reasons += extra
 
     reasons.sort(key=lambda reason: -RANK[reason.level])
     if reasons:

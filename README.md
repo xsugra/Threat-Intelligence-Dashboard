@@ -46,6 +46,10 @@ Next to the address you see the program, its command line and parent processes, 
 who vouches for the file: the code signature on macOS and Windows, the system package on Linux.
 Programs and scripts that run from a temporary folder are flagged even if no list knows the address.
 
+It also times each new connection. When a program keeps contacting the same address at regular
+intervals, like malware reporting to its server, you see the period and a timeline. Regular contact
+flags an address only if nobody vouches for the program, since mail and chat do the same.
+
 ## Sources
 
 | Source | Tells you |
@@ -73,7 +77,8 @@ that no loaded list contains the address. It does not prove that the address is 
 
 ## Limits
 
-It takes a snapshot every 30 seconds, so shorter connections can be missed. It sees addresses, not
+It takes a snapshot every 5 seconds, so some short connections are missed. Regular contact needs
+at least 12 contacts, 30 seconds or more apart, while the dashboard runs. It sees addresses, not
 content or host names. Use it for triage next to an EDR or network sensor, not in place of one.
 
 ## Development

@@ -139,6 +139,10 @@ summary::-webkit-details-marker { display: none; }
 .process .mono { font-size: 12.5px; }
 .instance { margin-top: 8px; }
 .instance code { display: block; background: var(--strip-old); padding: 7px 9px; margin-top: 4px; font-size: 12.5px; max-height: 9em; overflow: auto; }
+.ticks { display: block; width: 100%; height: 26px; margin-top: 8px; background: var(--strip-old); }
+.ticks line { stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.ends { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+.rhythm + .rhythm { margin-top: 14px; }
 .hash { margin: 10px 0; }
 .flow { display: grid; gap: 1px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .flow:last-child { margin-bottom: 0; }

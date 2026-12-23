@@ -33,6 +33,7 @@ TEMPORARY = {
 INTERPRETER = re.compile(
     r"^(python|perl|ruby|node|php|bash|dash|zsh|sh|pwsh|powershell|wscript|cscript)[\d.]*w?(\.exe)?$",
     re.I)
+VOUCHED = {"signed", "packaged"}
 INLINE = {"-c", "-m", "-e", "-r", "-command", "-encodedcommand", "-enc"}
 
 _SENSITIVE = r"[\w-]*(?:password|passwd|secret|token|api[_-]?key|credential)[\w-]*"
@@ -127,6 +128,14 @@ def describe(pid: int) -> ProcessInfo:
                        command=redact(" ".join(argv)), parents=parents,
                        started=read(process.create_time, None), findings=tuple(findings),
                        deleted=deleted)
+
+
+def vouched(process: str, origin_state: str) -> bool:
+    """Whether the file says something about what the process does.
+
+    An interpreter from the distribution runs whatever it is given, so it never counts.
+    """
+    return origin_state in VOUCHED and not INTERPRETER.match(process)
 
 
 # Inspecting the file
