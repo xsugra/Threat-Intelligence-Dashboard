@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Threat Intelligence Dashboard</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" type="module"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Threat Intelligence Dashboard</h1>
+    <nav aria-label="Views">
+      <a href="#board">Board</a>
+      <a href="#check">Check addresses</a>
+      <a href="#sources">Sources</a>
+    </nav>
+    <p id="status" class="status">Loading</p>
+    <div class="actions">
+      <button id="scan" type="button">Scan now</button>
+      <details class="menu">
+        <summary>Export</summary>
+        <div>
+          <a href="/api/export/csv" download>CSV for a spreadsheet</a>
+          <a href="/api/export/json" download>JSON for scripts</a>
+          <a href="/api/export/stix" download>STIX 2.1 indicators</a>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <div id="notices" role="status"></div>
+
+  <main>
+    <section id="view-board" class="board-view" aria-label="Board">
+      <div class="board">
+        <div class="tools">
+          <label for="filter">Filter</label>
+          <input id="filter" type="search" placeholder="Process, address, network, country" autocomplete="off" spellcheck="false">
+          <label class="tick"><input id="live-only" type="checkbox"> Open connections only</label>
+        </div>
+        <div id="bays"></div>
+      </div>
+      <aside class="side" aria-label="Selected endpoint">
+        <figure class="chart">
+          <svg id="map" viewBox="-144 -84 288 142" role="img" aria-label="Map of remote endpoints"></svg>
+          <figcaption><span id="map-note"></span> <button id="zoom" type="button" class="plain" hidden></button></figcaption>
+        </figure>
+        <div id="detail" tabindex="-1"></div>
+      </aside>
+    </section>
+
+    <section id="view-check" class="page" hidden aria-labelledby="check-title">
+      <h2 id="check-title">Check addresses</h2>
+      <p>Paste addresses, a log excerpt or a phishing report. Every public IP address in it is compared with the loaded sources. Defanged forms such as <code>203[.]0[.]113[.]7</code> work too.</p>
+      <form id="check-form">
+        <label for="check-text">Text to search for addresses</label>
+        <textarea id="check-text" rows="8" spellcheck="false" required></textarea>
+        <button type="submit" class="primary">Check addresses</button>
+      </form>
+      <div id="check-results" aria-live="polite"></div>
+    </section>
+
+    <section id="view-sources" class="page" hidden aria-labelledby="sources-title">
+      <h2 id="sources-title">Sources</h2>
+      <p>Blocklists are downloaded whole and compared on this machine, so no address you connect to is sent out. AbuseIPDB is the exception: it receives each address, and only if you add a key.</p>
+      <div id="sources"></div>
+    </section>
+  </main>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
